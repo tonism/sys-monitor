@@ -1,0 +1,11 @@
+build/
+*.obj
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.res
+*.exp
+*.lib
+sys-monitor.ini
+sys-monitor-selftest.txt
