@@ -1,12 +1,68 @@
 # sys-monitor
 
-Tiny native Windows 11 resource HUD — GPU, CPU, RAM and framerate in a
-draggable, resizable, dark borderless widget with a live 2×2 numeric tray
-icon. Pure Win32 C++, no runtime, no admin, read-only use of MSI
-Afterburner / RTSS shared memory.
+A small, read-only resource monitor for Windows 11 x64. It shows GPU, VRAM, CPU, RAM, disk and network use in a resizable desktop window and four live bars in the notification area.
 
-Status: specification complete — implementation pending.
+![sys-monitor HUD](docs/hud.png)
 
-See [SPEC.md](SPEC.md) for the full build brief (what, why, how, data
-sources, acceptance checklist). Build steps will be added here once the
-implementation lands.
+Run `sys-monitor.exe` as a normal user. The executable needs no separate C++ runtime. It reads MSI Afterburner and RivaTuner Statistics Server (RTSS) shared memory without changing their settings, profiles or on-screen display. It uses local Windows counters and makes no requests to a monitoring service.
+
+## What it shows
+
+The top row shows GPU, CPU and DISK. The bottom row shows VRAM, RAM and NET. Each sample advances the graph by one pixel, newest on the right. A wider window shows more of the last 600 samples. The dark background is visible from launch; gaps mean there was no reading.
+
+The number stays white below 50%, then fades through pure yellow `#FFFF00`, orange `#FFA500` and red `#FF0000` at 100%. Memory heat reflects the percentage used, not the number of gigabytes. The history fill stays grey, and a light line traces its top. Temperature labels are white.
+
+| Row | Value | Specs |
+|---|---|---|
+| GPU | load | temperature, power, core clock |
+| VRAM | used / total | bandwidth, memory clock |
+| CPU | load | temperature, power, clock |
+| RAM | used / total | type and speed, bandwidth |
+| DISK | utilisation | temperature, capacity, free space |
+| NET | utilisation | throughput, link speed |
+
+The tray bars show GPU, VRAM, CPU and RAM from left to right. Hover for numbers. An empty track means the reading is missing; the HUD shows `N/A`.
+
+## Data sources and limits
+
+- **CPU and GPU:** enable the relevant hardware monitoring channels in MSI Afterburner. The reader uses the standard English channel names and selects the first NVIDIA GPU in Afterburner. It matches the adapter by model name in DXGI and NVIDIA's optional NVML driver library. Identical GPU models cannot be distinguished by name.
+- **Frame rate:** when RTSS reports a recent 3D application, FPS and the 1% low replace the CPU and GPU names. The low is `N/A` when RTSS does not provide it.
+- **Memory:** Windows supplies usable RAM and a fallback usage reading. Memory sizes labelled GB use 1,024³ bytes. Bandwidth is an estimated peak, not measured traffic. VRAM uses the maximum memory clock and bus width; RAM uses firmware-reported speed, data width and bank labels as a channel estimate.
+- **Disk:** the physical disk containing Windows. Free space covers fixed drive letters located entirely on that disk. Temperature requires a readable NVMe health log.
+- **Network:** the first active non-tunnel, non-loopback adapter with a gateway, falling back to the first eligible active adapter. Throughput adds received and sent bytes in decimal MB/s. Utilisation compares that sum with the faster link direction, capped at 100%.
+
+Disk and network rates need two samples. Without Afterburner or RTSS the independent Windows readings still work.
+
+## Use
+
+- Drag the background to move the window.
+- Drag the left or right edge to change the width, and with it the history length. The height stays fixed.
+- The buttons in the top-right corner pin the window on top, turn on click-through, hide it to the tray, or quit.
+- Left-click the tray icon to show or hide the window.
+- Right-click the tray icon for Show/Hide, Always on top, Click-through, Start with Windows, Reset position, and Quit.
+
+Start with Windows is off until you turn it on. Click-through can only be turned off again from the tray menu.
+
+Position, size, pin and click-through are saved in `sys-monitor.ini` next to the exe. If that folder is not writable, the file goes in `%APPDATA%\sys-monitor\`. `poll_hz` sets the sample rate, from 0.5 to 2. The default is 1.
+
+## Build
+
+Install Visual Studio 2022 Build Tools with MSVC x64 and the Windows SDK, plus CMake 3.21 or newer. Close any running copy from `build` before rebuilding.
+
+```bat
+build.cmd
+ctest --test-dir build -C Release --output-on-failure
+```
+
+The executable is written to `build\sys-monitor.exe`.
+
+```bat
+build\sys-monitor.exe --self-test
+build\sys-monitor.exe --dump-sensors build\sys-monitor-sensors.txt
+```
+
+`--self-test` runs the same checks as CTest, writes `sys-monitor-selftest.txt` beside the executable and returns 0 on success. It uses in-memory sensor samples and offscreen drawing, so it does not need Afterburner or RTSS. `--dump-sensors` takes two live samples and exits. Review dumps before sharing: they can include hardware, adapter and application names.
+
+## Code layout
+
+`sensors.cpp` builds a snapshot from the read-only decoders in `shared_memory.cpp`, cached hardware details in `identity.cpp` and Windows counters in `counters.cpp`. `layout.cpp` formats the six readings once per sample. `main.cpp` owns the Win32 message loop and history; `render.cpp` and `trayicon.cpp` consume that data without polling hardware. Resizing or showing the HUD does not advance the graphs.

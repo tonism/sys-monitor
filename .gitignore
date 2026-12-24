@@ -9,3 +9,4 @@ build/
 *.lib
 sys-monitor.ini
 sys-monitor-selftest.txt
+sys-monitor-sensors.txt
