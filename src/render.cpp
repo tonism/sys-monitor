@@ -169,9 +169,8 @@ static void DrawButtons(HDC hdc, RECT cluster, const RenderState* rs) {
     for (int i = 0; i < 4; i++) {
         RECT br{cluster.left + i * btn, cluster.top, cluster.left + (i + 1) * btn, cluster.bottom};
         HudButton id = (HudButton)(BTN_PIN + i);
-        COLORREF col = base;
-        if (rs->hoverBtn == id) col = kText;
         bool active = (id == BTN_PIN && rs->topmost) || (id == BTN_SNAP && rs->snap);
+        COLORREF col = active || rs->hoverBtn == id ? kText : base;
         DrawGlyphBtn(hdc, br, id, col, active);
     }
 }

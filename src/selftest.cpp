@@ -196,6 +196,36 @@ void TestDrawing(Checks& check) {
     }
     check("pin, snap, hide and close hit zones", hits && HitButton(720, 272, 96, buttons.right, y) == BTN_NONE);
 
+    RenderState buttonsRs{};
+    RenderInit(&buttonsRs, 96);
+    HDC buttonScreen = GetDC(nullptr);
+    HDC buttonDc = CreateCompatibleDC(buttonScreen);
+    HBITMAP buttonImage = CreateCompatibleBitmap(buttonScreen, 720, 272);
+    HGDIOBJ oldButton = SelectObject(buttonDc, buttonImage);
+    RECT buttonClient{0, 0, 720, 272};
+    LayoutText buttonText{};
+    FormatSnapshot({}, buttonText);
+    History buttonHist{};
+    buttonsRs.btnAlpha = 0.55f;
+    buttonsRs.topmost = true;
+    buttonsRs.snap = true;
+    RenderPaint(buttonsRs, buttonDc, buttonClient, buttonText, buttonHist);
+    COLORREF pinOn = GetPixel(buttonDc, buttons.left + 11, buttons.top + 11);
+    COLORREF snapOn = GetPixel(buttonDc, buttons.left + 22 + 11, buttons.top + 17);
+    COLORREF hideIdle = GetPixel(buttonDc, buttons.left + 44 + 11, buttons.top + 14);
+    buttonsRs.topmost = false;
+    buttonsRs.snap = false;
+    RenderPaint(buttonsRs, buttonDc, buttonClient, buttonText, buttonHist);
+    COLORREF pinOff = GetPixel(buttonDc, buttons.left + 11, buttons.top + 11);
+    COLORREF snapOff = GetPixel(buttonDc, buttons.left + 22 + 4, buttons.top + 11);
+    check("pin and snap are white when on", pinOn == kText && snapOn == kText);
+    check("pin and snap match the other buttons when off", pinOff == hideIdle && snapOff == hideIdle && hideIdle != kText);
+    RenderShutdown(&buttonsRs);
+    SelectObject(buttonDc, oldButton);
+    DeleteObject(buttonImage);
+    DeleteDC(buttonDc);
+    ReleaseDC(nullptr, buttonScreen);
+
     SnapTargets targets;
     RECT work{-1920, 0, 0, 1040};
     RECT snap{-1913, 730, -1513, 1030};
