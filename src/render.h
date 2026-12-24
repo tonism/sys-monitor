@@ -5,7 +5,7 @@
 enum HudButton {
     BTN_NONE = 0,
     BTN_PIN,
-    BTN_CLICKTHROUGH,
+    BTN_SNAP,
     BTN_HIDE,
     BTN_CLOSE
 };
@@ -25,7 +25,8 @@ struct RenderState {
     bool hoverWindow;
     HudButton hoverBtn;
     bool topmost;
-    bool clickthrough;
+    bool snap;
+    int snapGuide;
     float btnAlpha;
 };
 

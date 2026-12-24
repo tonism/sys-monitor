@@ -4,6 +4,7 @@
 #include "layout.h"
 #include "trayicon.h"
 #include "render.h"
+#include "snap.h"
 #include <dbt.h>
 
 int RunSelfTest();
@@ -22,6 +23,7 @@ struct App {
     int traySize;
     wchar_t lastTip[128];
     int minW;
+    SnapTargets snapTargets;
 };
 
 static App g;
@@ -30,8 +32,7 @@ static void ApplyLayered(HWND hwnd) {
     LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
     ex |= WS_EX_LAYERED;
     ex &= ~WS_EX_TOOLWINDOW;
-    if (g.cfg.clickthrough) ex |= WS_EX_TRANSPARENT;
-    else ex &= ~WS_EX_TRANSPARENT;
+    ex &= ~WS_EX_TRANSPARENT;
     if (g.cfg.topmost) ex |= WS_EX_TOPMOST;
     else ex &= ~WS_EX_TOPMOST;
     SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
@@ -124,21 +125,33 @@ static void ResetPosition() {
     SaveSoon();
 }
 
-static void ToggleClickthrough() {
-    g.cfg.clickthrough = !g.cfg.clickthrough;
-    g.render.clickthrough = g.cfg.clickthrough;
-    ApplyLayered(g.hwnd);
-    ApplyTopmost(g.hwnd);
-    SaveSoon();
-    InvalidateRect(g.hwnd, NULL, FALSE);
-}
-
 static void ToggleTopmost() {
     g.cfg.topmost = !g.cfg.topmost;
     g.render.topmost = g.cfg.topmost;
     ApplyTopmost(g.hwnd);
     SaveSoon();
     InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+static void ToggleSnap() {
+    g.cfg.snap = !g.cfg.snap;
+    g.render.snap = g.cfg.snap;
+    if (!g.cfg.snap) g.render.snapGuide = 0;
+    SaveSoon();
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+static void ApplySnap(RECT& bounds, UINT edge) {
+    if (!g.cfg.snap) return;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    HMONITOR monitor = MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST);
+    const RECT* work = GetMonitorInfoW(monitor, &mi) ? &mi.rcWork : nullptr;
+    int guides = g.snapTargets.Adjust(bounds, edge, g.minW, g.dpi, work);
+    if (guides != g.render.snapGuide) {
+        g.render.snapGuide = guides;
+        InvalidateRect(g.hwnd, NULL, FALSE);
+    }
 }
 
 static LRESULT HitTest(HWND hwnd, int x, int y) {
@@ -229,6 +242,22 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_SETTINGCHANGE:
         RefreshTray(true);
         break;
+    case WM_ENTERSIZEMOVE:
+        if (g.cfg.snap) g.snapTargets.Capture();
+        return 0;
+    case WM_MOVING:
+        ApplySnap(*reinterpret_cast<RECT*>(lParam), 0);
+        return TRUE;
+    case WM_SIZING: {
+        RECT* r = reinterpret_cast<RECT*>(lParam);
+        r->bottom = r->top + FixedClientHeight(g.dpi);
+        ApplySnap(*r, static_cast<UINT>(wParam));
+        if (r->right - r->left < g.minW) {
+            if (wParam == WMSZ_LEFT) r->left = r->right - g.minW;
+            else r->right = r->left + g.minW;
+        }
+        return TRUE;
+    }
     case WM_WINDOWPOSCHANGING: {
         WINDOWPOS* wp = (WINDOWPOS*)lParam;
         if (!(wp->flags & SWP_NOSIZE)) {
@@ -238,8 +267,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         break;
     }
     case WM_EXITSIZEMOVE:
+        g.render.snapGuide = 0;
         CaptureRect();
         SaveSoon();
+        InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     case WM_TIMER:
         if (wParam == kTimerSample) SampleAndUpdate();
@@ -281,7 +312,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         RECT cr; GetClientRect(hwnd, &cr);
         HudButton b = HitButton(cr.right, cr.bottom, g.dpi, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
         if (b == BTN_PIN) ToggleTopmost();
-        else if (b == BTN_CLICKTHROUGH) ToggleClickthrough();
+        else if (b == BTN_SNAP) ToggleSnap();
         else if (b == BTN_HIDE) ShowHud(false);
         else if (b == BTN_CLOSE) DestroyWindow(hwnd);
         return 0;
@@ -300,13 +331,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case kTrayMsg:
         if (lParam == WM_LBUTTONUP) ShowHud(!IsWindowVisible(hwnd));
         else if (lParam == WM_RBUTTONUP)
-            TrayShowMenu(hwnd, IsWindowVisible(hwnd) != FALSE, g.cfg.topmost, g.cfg.clickthrough, AutostartIsEnabled());
+            TrayShowMenu(hwnd, IsWindowVisible(hwnd) != FALSE, g.cfg.topmost, AutostartIsEnabled());
         return 0;
     case WM_COMMAND:
         switch (LOWORD(wParam)) {
         case IDM_SHOWHIDE: ShowHud(!IsWindowVisible(hwnd)); break;
         case IDM_TOPMOST: ToggleTopmost(); break;
-        case IDM_CLICKTHROUGH: ToggleClickthrough(); break;
         case IDM_AUTOSTART: AutostartSet(!AutostartIsEnabled()); break;
         case IDM_RESETPOS: ResetPosition(); break;
         case IDM_QUIT: DestroyWindow(hwnd); break;
@@ -419,7 +449,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     RenderInit(&g.render, g.dpi);
     g.render.topmost = g.cfg.topmost;
-    g.render.clickthrough = g.cfg.clickthrough;
+    g.render.snap = g.cfg.snap;
     ApplyLayered(g.hwnd);
     ApplyTopmost(g.hwnd);
 

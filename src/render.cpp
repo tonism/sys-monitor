@@ -1,4 +1,5 @@
 #include "render.h"
+#include "snap.h"
 #include <initializer_list>
 
 static HFONT MakeFont(UINT dpi, int dip, int weight) {
@@ -79,7 +80,7 @@ HudButton HitButton(int clientW, int clientH, UINT dpi, int x, int y) {
     int btn = DpiScale(22, dpi);
     int i = (x - c.left) / btn;
     if (i == 0) return BTN_PIN;
-    if (i == 1) return BTN_CLICKTHROUGH;
+    if (i == 1) return BTN_SNAP;
     if (i == 2) return BTN_HIDE;
     if (i == 3) return BTN_CLOSE;
     return BTN_NONE;
@@ -109,11 +110,12 @@ static void DrawGlyphBtn(HDC hdc, RECT r, HudButton id, COLORREF color, bool act
             FillRect(hdc, &d, br);
             DeleteObject(br);
         }
-    } else if (id == BTN_CLICKTHROUGH) {
-        Rectangle(hdc, cx - 5, cy - 5, cx + 6, cy + 6);
+    } else if (id == BTN_SNAP) {
+        Rectangle(hdc, cx - 7, cy - 3, cx - 1, cy + 5);
+        Rectangle(hdc, cx + 1, cy - 5, cx + 7, cy + 3);
         if (active) {
-            MoveToEx(hdc, cx - 3, cy, NULL);
-            LineTo(hdc, cx + 4, cy);
+            MoveToEx(hdc, cx - 7, cy + 6, NULL);
+            LineTo(hdc, cx + 8, cy + 6);
         }
     } else if (id == BTN_HIDE) {
         MoveToEx(hdc, cx - 5, cy + 3, NULL);
@@ -169,7 +171,7 @@ static void DrawButtons(HDC hdc, RECT cluster, const RenderState* rs) {
         HudButton id = (HudButton)(BTN_PIN + i);
         COLORREF col = base;
         if (rs->hoverBtn == id) col = kText;
-        bool active = (id == BTN_PIN && rs->topmost) || (id == BTN_CLICKTHROUGH && rs->clickthrough);
+        bool active = (id == BTN_PIN && rs->topmost) || (id == BTN_SNAP && rs->snap);
         DrawGlyphBtn(hdc, br, id, col, active);
     }
 }
@@ -316,6 +318,28 @@ static void DrawHud(HDC dc, const RECT& client, const RenderState& rs,
         DrawChip(dc, rs, r, labels[metric], text.chips[metric], hist, metric);
     }
     DrawButtons(dc, buttons, &rs);
+    if (rs.snapGuide) {
+        HPEN guide = CreatePen(PS_SOLID, 1, RGB(255, 196, 72));
+        HGDIOBJ oldGuide = SelectObject(dc, guide);
+        if (rs.snapGuide & kGuideLeft) {
+            MoveToEx(dc, 0, 0, NULL);
+            LineTo(dc, 0, h);
+        }
+        if (rs.snapGuide & kGuideRight) {
+            MoveToEx(dc, w - 1, 0, NULL);
+            LineTo(dc, w - 1, h);
+        }
+        if (rs.snapGuide & kGuideTop) {
+            MoveToEx(dc, 0, 0, NULL);
+            LineTo(dc, w, 0);
+        }
+        if (rs.snapGuide & kGuideBottom) {
+            MoveToEx(dc, 0, h - 1, NULL);
+            LineTo(dc, w, h - 1);
+        }
+        SelectObject(dc, oldGuide);
+        DeleteObject(guide);
+    }
 }
 
 void RenderPaint(RenderState& rs, HDC dest, const RECT& client, const LayoutText& text,

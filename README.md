@@ -37,13 +37,13 @@ Disk and network rates need two samples. Without Afterburner or RTSS the indepen
 
 - Drag the background to move the window.
 - Drag the left or right edge to change the width, and with it the history length. The height stays fixed.
-- The buttons in the top-right corner pin the window on top, turn on click-through, hide it to the tray, or quit.
+- The buttons in the top-right corner pin the window on top, snap it while moving or resizing, hide it to the tray, or quit.
 - Left-click the tray icon to show or hide the window.
-- Right-click the tray icon for Show/Hide, Always on top, Click-through, Start with Windows, Reset position, and Quit.
+- Right-click the tray icon for Show/Hide, Always on top, Start with Windows, Reset position, and Quit.
 
-Start with Windows is off until you turn it on. Click-through can only be turned off again from the tray menu.
+Snap is on by default. While you move or resize, the window snaps to other windows and to the desktop work area. Start with Windows is off until you turn it on.
 
-Position, size, pin and click-through are saved in `sys-monitor.ini` next to the exe. If that folder is not writable, the file goes in `%APPDATA%\sys-monitor\`. `poll_hz` sets the sample rate, from 0.5 to 2. The default is 1.
+Position, size, pin and snap are saved in `sys-monitor.ini` next to the exe. If that folder is not writable, the file goes in `%APPDATA%\sys-monitor\`. `poll_hz` sets the sample rate, from 0.5 to 2. The default is 1.
 
 ## Build
 
@@ -65,4 +65,4 @@ build\sys-monitor.exe --dump-sensors build\sys-monitor-sensors.txt
 
 ## Code layout
 
-`sensors.cpp` builds a snapshot from the read-only decoders in `shared_memory.cpp`, cached hardware details in `identity.cpp` and Windows counters in `counters.cpp`. `layout.cpp` formats the six readings once per sample. `main.cpp` owns the Win32 message loop and history; `render.cpp` and `trayicon.cpp` consume that data without polling hardware. Resizing or showing the HUD does not advance the graphs.
+`sensors.cpp` builds a snapshot from the read-only decoders in `shared_memory.cpp`, cached hardware details in `identity.cpp` and Windows counters in `counters.cpp`. `layout.cpp` formats the six readings once per sample. `main.cpp` owns the Win32 message loop and history; `render.cpp` and `trayicon.cpp` consume that data without polling hardware. `snap.cpp` lines the window up with other windows and the desktop. Resizing or showing the HUD does not advance the graphs.

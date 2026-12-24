@@ -48,7 +48,6 @@ static const UINT kTimerHover = 3;
 enum {
     IDM_SHOWHIDE = 1001,
     IDM_TOPMOST,
-    IDM_CLICKTHROUGH,
     IDM_AUTOSTART,
     IDM_RESETPOS,
     IDM_QUIT

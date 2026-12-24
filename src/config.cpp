@@ -87,6 +87,7 @@ static int IniInt(const wchar_t* path, const wchar_t* sec, const wchar_t* key, i
 void ConfigLoad(Config* c) {
     *c = {};
     c->topmost = true;
+    c->snap = true;
     c->pollHz = 1.0f;
     ConfigResolveIniPath(c);
     if (!*c->iniPath || GetFileAttributesW(c->iniPath) == INVALID_FILE_ATTRIBUTES) return;
@@ -103,7 +104,7 @@ void ConfigLoad(Config* c) {
         c->h = h;
     }
     c->topmost = IniInt(c->iniPath, L"window", L"topmost", 1) != 0;
-    c->clickthrough = IniInt(c->iniPath, L"window", L"clickthrough", 0) != 0;
+    c->snap = IniInt(c->iniPath, L"window", L"snap", 1) != 0;
 
     wchar_t buf[128];
     GetPrivateProfileStringW(L"general", L"poll_hz", L"1", buf, 128, c->iniPath);
@@ -127,7 +128,8 @@ void ConfigSave(const Config* c) {
     swprintf_s(buf, L"%d", c->w); IniWrite(c->iniPath, L"window", L"w", buf);
     swprintf_s(buf, L"%d", c->h); IniWrite(c->iniPath, L"window", L"h", buf);
     IniWrite(c->iniPath, L"window", L"topmost", c->topmost ? L"1" : L"0");
-    IniWrite(c->iniPath, L"window", L"clickthrough", c->clickthrough ? L"1" : L"0");
+    IniWrite(c->iniPath, L"window", L"snap", c->snap ? L"1" : L"0");
+    IniWrite(c->iniPath, L"window", L"clickthrough", nullptr);
     swprintf_s(buf, L"%.2f", c->pollHz); IniWrite(c->iniPath, L"general", L"poll_hz", buf);
 }
 

@@ -9,6 +9,7 @@ add_executable(sys-monitor WIN32
   src/identity.cpp
   src/counters.cpp
   src/layout.cpp
+  src/snap.cpp
   src/render.cpp
   src/trayicon.cpp
   src/selftest.cpp
@@ -16,7 +17,7 @@ add_executable(sys-monitor WIN32
   src/sys-monitor.manifest
 )
 set_source_files_properties(src/sys-monitor.rc PROPERTIES
-  OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/sys-monitor.ico")
+  OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/sys-monitor.ico;${CMAKE_CURRENT_SOURCE_DIR}/src/sys-monitor.manifest")
 
 target_compile_features(sys-monitor PRIVATE cxx_std_17)
 target_compile_definitions(sys-monitor PRIVATE

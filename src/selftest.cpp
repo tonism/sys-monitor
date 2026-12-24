@@ -2,6 +2,7 @@
 #include "trayicon.h"
 #include "config.h"
 #include "sources.h"
+#include "snap.h"
 
 namespace {
 struct Checks {
@@ -182,6 +183,36 @@ void TestDrawing(Checks& check) {
     RECT off{-40000, -40000, -39900, -39960};
     ConfigClampRect(&off);
     check("clamp to a real monitor", MonitorFromRect(&off, MONITOR_DEFAULTTONULL) != nullptr);
+
+    const HudButton expected[] = {BTN_PIN, BTN_SNAP, BTN_HIDE, BTN_CLOSE};
+    RECT buttons = ButtonClusterRect(720, 272, 96);
+    int step = 22;
+    int y = buttons.top + step / 2;
+    bool hits = true;
+    for (int i = 0; i < 4; ++i) {
+        int x = buttons.left + i * step;
+        hits = hits && HitButton(720, 272, 96, x, y) == expected[i] &&
+               HitButton(720, 272, 96, x + step - 1, y) == expected[i];
+    }
+    check("pin, snap, hide and close hit zones", hits && HitButton(720, 272, 96, buttons.right, y) == BTN_NONE);
+
+    SnapTargets targets;
+    RECT work{-1920, 0, 0, 1040};
+    RECT snap{-1913, 730, -1513, 1030};
+    int guides = targets.Adjust(snap, 0, 200, 96, &work);
+    check("snap to a desktop corner", guides == (kGuideLeft | kGuideBottom) &&
+          snap.left == -1920 && snap.bottom == 1040 && snap.right - snap.left == 400);
+    targets.windows.push_back({0, 0, 891, 408});
+    snap = {8, 418, 708, 760};
+    guides = targets.Adjust(snap, 0, 200, 96, nullptr);
+    check("snap beside another window", guides == (kGuideLeft | kGuideTop) && snap.left == 0 && snap.top == 408);
+    snap = {3000, 418, 3700, 760};
+    check("distant window does not pull the HUD", targets.Adjust(snap, 0, 200, 96, nullptr) == 0 && snap.top == 418);
+    snap = {100, 408, 980, 750};
+    check("resize snaps to a matching width", targets.Adjust(snap, WMSZ_RIGHT, 200, 96, nullptr) == kGuideRight &&
+          snap.left == 100 && snap.right == 991);
+    snap = {699, 408, 900, 750};
+    check("snap stays above the minimum width", !targets.Adjust(snap, WMSZ_RIGHT, 200, 96, nullptr) && snap.right == 900);
 }
 } // namespace
 

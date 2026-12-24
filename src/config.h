@@ -5,7 +5,7 @@ struct Config {
     int x, y, w, h;
     bool hasPos;
     bool topmost;
-    bool clickthrough;
+    bool snap;
     float pollHz;
     wchar_t iniPath[MAX_PATH];
 };
