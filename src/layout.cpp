@@ -1,7 +1,8 @@
 #include "layout.h"
 
-int FixedClientHeight(UINT dpi) {
-    return DpiScale(kHudHeader, dpi) + DpiScale(kChipH, dpi) * 2 + DpiScale(kHudPad, dpi);
+int FixedClientHeight(UINT dpi, bool fps) {
+    int header = fps ? DpiScale(kHudHeader, dpi) : 0;
+    return header + DpiScale(kChipH, dpi) * 2 + DpiScale(kHudMargin, dpi);
 }
 
 void History::push(const LayoutText& text) {
@@ -90,10 +91,11 @@ void FormatSnapshot(const Snapshot& s, LayoutText& out) {
     Quantity(net.specs[0], s.netRateMBs, L" MB/s", true);
     Quantity(net.specs[1], s.netLinkGbps, L" Gb/s", true);
 
-    wchar_t gpuName[128]{};
-    MultiByteToWideChar(CP_ACP, 0, s.gpuName, -1, gpuName, _countof(gpuName));
-    swprintf_s(out.headerNames, L"%s · %s", s.cpuName[0] ? s.cpuName : L"N/A",
-               gpuName[0] ? gpuName : L"N/A");
+    MultiByteToWideChar(CP_ACP, 0, s.gpuName, -1, gpu.name, _countof(gpu.name));
+    wcscpy_s(cpu.name, s.cpuName);
+    wcscpy_s(ram.name, s.ramName);
+    wcscpy_s(disk.name, s.diskName);
+    wcscpy_s(net.name, s.netName);
     if (s.fpsOk) {
         Quantity(out.headerFps, OptVal(s.fps), L" FPS");
         wchar_t low[16];

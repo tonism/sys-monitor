@@ -82,18 +82,24 @@ static void RefreshTray(bool force) {
     wcsncpy_s(g.lastTip, g.text.tooltip, _TRUNCATE);
 }
 
+static int ClientHeight() {
+    return FixedClientHeight(g.dpi, g.text.headerFps[0] != 0);
+}
+
 static void UpdateMinimumWidth() {
     HDC hdc = GetDC(g.hwnd);
     if (!hdc) return;
     g.minW = MinClientWidth(hdc, g.render, g.text);
     ReleaseDC(g.hwnd, hdc);
     RECT r;
-    if (GetWindowRect(g.hwnd, &r) && r.right - r.left < g.minW) {
-        r.right = r.left + g.minW;
-        ConfigClampRect(&r);
-        SetWindowPos(g.hwnd, nullptr, r.left, r.top, g.minW, FixedClientHeight(g.dpi),
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    if (!GetWindowRect(g.hwnd, &r)) return;
+    int w = r.right - r.left;
+    int h = ClientHeight();
+    if (w < g.minW) w = g.minW;
+    if (w == r.right - r.left && h == r.bottom - r.top) return;
+    r.right = r.left + w;
+    ConfigClampRect(&r);
+    SetWindowPos(g.hwnd, nullptr, r.left, r.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 // Only the sampling timer advances history. Resizing, showing and repainting
@@ -139,6 +145,27 @@ static void ToggleSnap() {
     if (!g.cfg.snap) g.render.snapGuide = 0;
     SaveSoon();
     InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+static void HideNameTip() {
+    if (!g.render.hoverTip[0]) return;
+    g.render.hoverTip[0] = 0;
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+static void NoteNameHover(HWND hwnd, int x, int y) {
+    RECT cr;
+    GetClientRect(hwnd, &cr);
+    HDC hdc = GetDC(hwnd);
+    const wchar_t* name = hdc ? ClippedNameAt(hdc, g.render, cr, g.text, x, y) : nullptr;
+    if (hdc) ReleaseDC(hwnd, hdc);
+    bool moved = g.render.hoverX != x || g.render.hoverY != y;
+    bool changed = (!name && g.render.hoverTip[0]) || (name && wcscmp(g.render.hoverTip, name) != 0);
+    g.render.hoverX = x;
+    g.render.hoverY = y;
+    if (name) wcsncpy_s(g.render.hoverTip, name, _TRUNCATE);
+    else g.render.hoverTip[0] = 0;
+    if (changed || (name && moved)) InvalidateRect(hwnd, NULL, FALSE);
 }
 
 static void ApplySnap(RECT& bounds, UINT edge) {
@@ -209,8 +236,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mm = (MINMAXINFO*)lParam;
         mm->ptMinTrackSize.x = g.minW > 0 ? g.minW : DpiScale(150, g.dpi);
-        mm->ptMinTrackSize.y = FixedClientHeight(g.dpi);
-        mm->ptMaxTrackSize.y = FixedClientHeight(g.dpi);
+        mm->ptMinTrackSize.y = ClientHeight();
+        mm->ptMaxTrackSize.y = ClientHeight();
         return 0;
     }
     case WM_DPICHANGED: {
@@ -219,7 +246,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         RenderSetDpi(&g.render, g.dpi);
         g.minW = 0;
         RECT* rec = (RECT*)lParam;
-        SetWindowPos(hwnd, NULL, rec->left, rec->top, rec->right - rec->left, FixedClientHeight(g.dpi),
+        SetWindowPos(hwnd, NULL, rec->left, rec->top, rec->right - rec->left, ClientHeight(),
                      SWP_NOZORDER | SWP_NOACTIVATE);
         UpdateMinimumWidth();
         RefreshTray(true);
@@ -243,6 +270,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         RefreshTray(true);
         break;
     case WM_ENTERSIZEMOVE:
+        HideNameTip();
         if (g.cfg.snap) g.snapTargets.Capture();
         return 0;
     case WM_MOVING:
@@ -250,7 +278,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return TRUE;
     case WM_SIZING: {
         RECT* r = reinterpret_cast<RECT*>(lParam);
-        r->bottom = r->top + FixedClientHeight(g.dpi);
+        r->bottom = r->top + ClientHeight();
         ApplySnap(*r, static_cast<UINT>(wParam));
         if (r->right - r->left < g.minW) {
             if (wParam == WMSZ_LEFT) r->left = r->right - g.minW;
@@ -261,7 +289,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_WINDOWPOSCHANGING: {
         WINDOWPOS* wp = (WINDOWPOS*)lParam;
         if (!(wp->flags & SWP_NOSIZE)) {
-            wp->cy = FixedClientHeight(g.dpi);
+            wp->cy = ClientHeight();
             if (wp->cx < g.minW) wp->cx = g.minW;
         }
         break;
@@ -301,13 +329,33 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             g.render.hoverBtn = b;
             InvalidateRect(hwnd, NULL, FALSE);
         }
+        NoteNameHover(hwnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
         return 0;
+    }
+    case WM_NCMOUSEMOVE: {
+        TRACKMOUSEEVENT tme{};
+        tme.cbSize = sizeof(tme);
+        tme.dwFlags = TME_LEAVE | TME_NONCLIENT;
+        tme.hwndTrack = hwnd;
+        TrackMouseEvent(&tme);
+        POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        ScreenToClient(hwnd, &pt);
+        NoteNameHover(hwnd, pt.x, pt.y);
+        break;
     }
     case WM_MOUSELEAVE:
         g.render.hoverWindow = false;
         g.render.hoverBtn = BTN_NONE;
+        HideNameTip();
         SetTimer(hwnd, kTimerHover, 120, NULL);
         return 0;
+    case WM_NCMOUSELEAVE:
+        HideNameTip();
+        break;
+    case WM_NCLBUTTONDOWN:
+    case WM_LBUTTONDOWN:
+        HideNameTip();
+        break;
     case WM_LBUTTONUP: {
         RECT cr; GetClientRect(hwnd, &cr);
         HudButton b = HitButton(cr.right, cr.bottom, g.dpi, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
@@ -443,7 +491,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                      SWP_NOZORDER | SWP_NOACTIVATE);
     } else {
         GetWindowRect(g.hwnd, &r);
-        SetWindowPos(g.hwnd, NULL, r.left, r.top, r.right - r.left, FixedClientHeight(g.dpi),
+        SetWindowPos(g.hwnd, NULL, r.left, r.top, r.right - r.left, ClientHeight(),
                      SWP_NOZORDER | SWP_NOACTIVATE);
     }
 

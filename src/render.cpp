@@ -38,9 +38,9 @@ static void FreeBuffer(RenderState& rs) {
 
 void RenderShutdown(RenderState* rs) {
     FreeBuffer(*rs);
-    for (HFONT font : {rs->fontBig, rs->fontName, rs->fontSpec, rs->fontThin, rs->fontFps})
+    for (HFONT font : {rs->fontBig, rs->fontName, rs->fontSpec, rs->fontThin, rs->fontFps, rs->fontTip})
         if (font) DeleteObject(font);
-    rs->fontBig = rs->fontName = rs->fontSpec = rs->fontThin = rs->fontFps = nullptr;
+    rs->fontBig = rs->fontName = rs->fontSpec = rs->fontThin = rs->fontFps = rs->fontTip = nullptr;
 }
 
 void RenderSetDpi(RenderState* rs, UINT dpi) {
@@ -51,6 +51,7 @@ void RenderSetDpi(RenderState* rs, UINT dpi) {
     rs->fontSpec = MakeFont(dpi, 11, FW_NORMAL);
     rs->fontThin = MakeFont(dpi, 12, FW_LIGHT);
     rs->fontFps = MakeFont(dpi, 16, FW_BOLD);
+    rs->fontTip = MakeFont(dpi, 10, FW_NORMAL);
     HDC dc = GetDC(nullptr);
     rs->bigInkHeight = DigitHeight(dc, rs->fontBig, rs->bigMetrics);
     rs->specInkHeight = DigitHeight(dc, rs->fontSpec, rs->specMetrics);
@@ -175,7 +176,7 @@ static void DrawButtons(HDC hdc, RECT cluster, const RenderState* rs) {
     }
 }
 
-static constexpr int kInset = 16;
+static constexpr int kInset = kHudMargin;
 static constexpr int kUnitGap = 6;
 
 static int Measure(HDC dc, HFONT font, const wchar_t* text) {
@@ -187,19 +188,30 @@ static int Measure(HDC dc, HFONT font, const wchar_t* text) {
     return size.cx;
 }
 
+// Right edge of this section's largest value. A wider in-between string, such as
+// "9.9" next to a 20 GB total, grows left instead of moving the unit.
+static int ValueSlot(HDC dc, const RenderState& rs, const Chip& chip, Metric metric) {
+    if (metric == kRam || metric == kVram) {
+        int totalGb = 0;
+        if (swscanf_s(chip.unit, L"/ %d GB", &totalGb) == 1 && totalGb > 0) {
+            wchar_t widest[16];
+            if (totalGb < 10) swprintf_s(widest, L"%d.0", totalGb);
+            else swprintf_s(widest, L"%d", totalGb);
+            return Measure(dc, rs.fontBig, widest);
+        }
+        return Measure(dc, rs.fontBig, L"9.9");
+    }
+    return Measure(dc, rs.fontBig, L"100");
+}
+
 int MinClientWidth(HDC dc, const RenderState& rs, const LayoutText& text) {
     const UINT dpi = rs.dpi;
     const int gap = DpiScale(kUnitGap, dpi);
-    const int fullPct = Measure(dc, rs.fontBig, L"100") + gap + Measure(dc, rs.fontName, L"%");
-    const int decimal = Measure(dc, rs.fontBig, L"9.9");
     int widest = 0;
     for (int i = 0; i < kMetricCount; ++i) {
         const Chip& chip = text.chips[i];
-        int value = Measure(dc, rs.fontBig, chip.value);
-        const bool memory = i == kRam || i == kVram;
-        if (memory && value < decimal) value = decimal;
+        int value = ValueSlot(dc, rs, chip, static_cast<Metric>(i));
         if (*chip.unit) value += gap + Measure(dc, rs.fontName, chip.unit);
-        if (!memory && value < fullPct) value = fullPct;
         int spec = 0;
         for (const auto& line : chip.specs) {
             int width = Measure(dc, rs.fontSpec, line);
@@ -213,9 +225,15 @@ int MinClientWidth(HDC dc, const RenderState& rs, const LayoutText& text) {
         int inner = value + DpiScale(12, dpi) + spec;
         if (inner > widest) widest = inner;
     }
-    int grid = 3 * (widest + 2 * DpiScale(kInset, dpi));
-    int header = DpiScale(kHudPad, dpi) + Measure(dc, rs.fontThin, text.headerNames)
-               + DpiScale(6, dpi) + ButtonReserve(dpi);
+    int margin = DpiScale(kHudMargin, dpi);
+    int grid = 4 * margin + 3 * widest;
+    int header = ButtonReserve(dpi) + margin;
+    if (text.headerFps[0]) {
+        int fps = margin + Measure(dc, rs.fontFps, text.headerFps)
+                + DpiScale(16, dpi) + Measure(dc, rs.fontThin, text.headerLow)
+                + DpiScale(6, dpi) + ButtonReserve(dpi);
+        if (fps > header) header = fps;
+    }
     return grid > header ? grid : header;
 }
 
@@ -256,43 +274,112 @@ static void DrawGraph(HDC dc, RECT r, const History& hist, Metric metric) {
 }
 
 static void DrawChip(HDC dc, const RenderState& rs, RECT r, const wchar_t* label,
-                     const Chip& chip, const History& hist, Metric metric) {
+                     const Chip& chip, const History& hist, Metric metric, int nameRight,
+                     int specRight, int clipBottom) {
     const UINT dpi = rs.dpi;
     const COLORREF heat = HeatColor(RoundPct(chip.level), chip.level >= 0);
-    DrawLine(dc, rs.fontName, label, r.left, r.top + DpiScale(4, dpi), r.right, DpiScale(16, dpi), kLabel);
+    const int labelY = r.top + DpiScale(4, dpi);
+    const int labelH = DpiScale(16, dpi);
+    DrawLine(dc, rs.fontName, label, r.left, labelY, r.right, labelH, kText);
+    if (chip.name[0]) {
+        int nameX = r.left + Measure(dc, rs.fontName, label) + Measure(dc, rs.fontName, L" ");
+        if (nameX < nameRight)
+            DrawLine(dc, rs.fontName, chip.name, nameX, labelY, nameRight, labelH, kSpecDim);
+    }
     const int y = r.top + DpiScale(18, dpi);
-    const int height = DpiScale(46, dpi);
-    DrawLine(dc, rs.fontBig, chip.value, r.left, y, r.right, height, heat);
+    const int height = DpiScale(kHeadlineH, dpi);
+    const int slot = ValueSlot(dc, rs, chip, metric);
+    const int textWidth = Measure(dc, rs.fontBig, chip.value);
+    SelectObject(dc, rs.fontBig);
+    SetTextColor(dc, heat);
+    const int valueRight = r.left + slot;
+    RECT valueRc{valueRight - (textWidth > slot ? textWidth : slot), y, valueRight, y + height};
+    DrawTextW(dc, chip.value, -1, &valueRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     const int baseline = y + (height - rs.bigMetrics.tmHeight) / 2 + rs.bigMetrics.tmAscent;
     if (*chip.unit) {
-        int x = r.left + Measure(dc, rs.fontBig, chip.value) + DpiScale(kUnitGap, dpi);
+        int x = r.left + slot + DpiScale(kUnitGap, dpi);
         DrawLine(dc, rs.fontName, chip.unit, x, baseline - rs.unitMetrics.tmAscent,
                  r.right, rs.unitMetrics.tmHeight, kLabel);
     }
     SelectObject(dc, rs.fontSpec);
     const int lines = chip.specs[2][0] ? 3 : 2;
     const bool temperature = metric == kGpu || metric == kCpu || metric == kDisk;
+    int specShift = 0;
+    if (clipBottom > 0) {
+        const int firstTop = baseline - (rs.bigInkHeight - rs.specInkHeight) - rs.specMetrics.tmAscent;
+        const int clear = clipBottom + DpiScale(2, dpi);
+        if (firstTop < clear) specShift = clear - firstTop;
+    }
     for (int i = 0; i < lines; ++i) {
         SetTextColor(dc, temperature && i == 0 ? kText : kSpecDim);
         const int offset = (rs.bigInkHeight - rs.specInkHeight) * (lines - 1 - i) / (lines - 1);
-        const int top = baseline - offset - rs.specMetrics.tmAscent;
-        RECT line{r.left, top, r.right, top + rs.specMetrics.tmHeight};
+        const int top = baseline - offset - rs.specMetrics.tmAscent + specShift;
+        RECT line{r.left, top, specRight, top + rs.specMetrics.tmHeight};
         DrawTextW(dc, chip.specs[i], -1, &line, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
-    RECT graph{r.left, r.top + DpiScale(68, dpi), r.right, r.bottom - DpiScale(8, dpi)};
+    RECT graph{r.left, r.bottom - DpiScale(kHeadlineH, dpi), r.right, r.bottom};
     DrawGraph(dc, graph, hist, metric);
+}
+
+struct ChipPlace {
+    RECT r;
+    int nameRight;
+    Metric metric;
+    const wchar_t* label;
+};
+
+static void PlaceChips(int w, int h, UINT dpi, const LayoutText& text, ChipPlace out[kMetricCount]) {
+    static constexpr Metric grid[] = {kGpu, kCpu, kDisk, kVram, kRam, kNet};
+    static constexpr const wchar_t* labels[] = {L"GPU", L"VRAM", L"CPU", L"RAM", L"DISK", L"NET"};
+    const int pad = DpiScale(kHudMargin, dpi);
+    const bool fps = text.headerFps[0] != 0;
+    const int header = fps ? DpiScale(kHudHeader, dpi) : 0;
+    const int chipHeight = DpiScale(kChipH, dpi);
+    const int colW = (w - 4 * pad) / 3;
+    RECT buttons = ButtonClusterRect(w, h, dpi);
+    int clip = buttons.left - DpiScale(6, dpi);
+    for (int n = 0; n < kMetricCount; ++n) {
+        int col = n % 3;
+        int y = header + (n / 3) * chipHeight;
+        int left = pad + col * (colW + pad);
+        int rightEdge = col == 2 ? w - pad : left + colW;
+        out[n].r = {left, y, rightEdge, y + chipHeight};
+        out[n].metric = grid[n];
+        out[n].label = labels[grid[n]];
+        out[n].nameRight = rightEdge;
+        if (!fps && grid[n] == kDisk && clip < rightEdge) out[n].nameRight = clip;
+    }
+}
+
+const wchar_t* ClippedNameAt(HDC dc, const RenderState& rs, const RECT& client,
+                             const LayoutText& text, int x, int y) {
+    ChipPlace chips[kMetricCount];
+    PlaceChips(client.right, client.bottom, rs.dpi, text, chips);
+    const int labelYPad = DpiScale(4, rs.dpi);
+    const int labelH = DpiScale(16, rs.dpi);
+    for (const ChipPlace& chip : chips) {
+        const wchar_t* name = text.chips[chip.metric].name;
+        if (!name[0]) continue;
+        int nameX = chip.r.left + Measure(dc, rs.fontName, chip.label) + Measure(dc, rs.fontName, L" ");
+        int labelY = chip.r.top + labelYPad;
+        if (x < nameX || x >= chip.nameRight || y < labelY || y >= labelY + labelH) continue;
+        if (Measure(dc, rs.fontName, name) <= chip.nameRight - nameX) return nullptr;
+        return name;
+    }
+    return nullptr;
 }
 
 static void DrawHud(HDC dc, const RECT& client, const RenderState& rs,
                     const LayoutText& text, const History& hist) {
     const UINT dpi = rs.dpi;
     const int w = client.right, h = client.bottom;
-    const int pad = DpiScale(kHudPad, dpi);
-    const int header = DpiScale(kHudHeader, dpi);
-    const int chipHeight = DpiScale(kChipH, dpi);
-    const int inset = DpiScale(kInset, dpi);
+    const int pad = DpiScale(kHudMargin, dpi);
+    const bool fps = text.headerFps[0] != 0;
+    const int header = fps ? DpiScale(kHudHeader, dpi) : 0;
     RECT buttons = ButtonClusterRect(w, h, dpi);
     int right = buttons.left - DpiScale(6, dpi);
+    ChipPlace chips[kMetricCount];
+    PlaceChips(w, h, dpi, text, chips);
     auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
     SetDCBrushColor(dc, kBg);
     FillRect(dc, &client, brush);
@@ -303,20 +390,43 @@ static void DrawHud(HDC dc, const RECT& client, const RenderState& rs,
         DrawLine(dc, rs.fontFps, text.headerFps, pad, 0, right, header, kText);
         int lowX = pad + Measure(dc, rs.fontFps, text.headerFps) + DpiScale(16, dpi);
         DrawLine(dc, rs.fontThin, text.headerLow, lowX, 0, right, header, kMuted);
-    } else {
-        DrawLine(dc, rs.fontThin, text.headerNames, pad, 0, right, header, kMuted);
     }
 
-    static constexpr Metric grid[] = {kGpu, kCpu, kDisk, kVram, kRam, kNet};
-    static constexpr const wchar_t* labels[] = {L"GPU", L"VRAM", L"CPU", L"RAM", L"DISK", L"NET"};
     for (int n = 0; n < kMetricCount; ++n) {
-        int col = n % 3;
-        int y = header + (n / 3) * chipHeight;
-        RECT r{col * w / 3 + inset, y, (col + 1) * w / 3 - inset, y + chipHeight};
-        Metric metric = grid[n];
-        DrawChip(dc, rs, r, labels[metric], text.chips[metric], hist, metric);
+        const ChipPlace& chip = chips[n];
+        int clipBottom = 0;
+        if (!fps && chip.metric == kDisk && right < chip.r.right) clipBottom = buttons.bottom;
+        DrawChip(dc, rs, chip.r, chip.label, text.chips[chip.metric], hist, chip.metric,
+                 chip.nameRight, chip.r.right, clipBottom);
     }
     DrawButtons(dc, buttons, &rs);
+    if (rs.hoverTip[0]) {
+        SelectObject(dc, rs.fontTip);
+        SIZE sz{};
+        GetTextExtentPoint32W(dc, rs.hoverTip, (int)wcslen(rs.hoverTip), &sz);
+        int lineH = DpiScale(14, dpi);
+        int tx = rs.hoverX + DpiScale(12, dpi);
+        int ty = rs.hoverY + DpiScale(14, dpi);
+        int boxH = lineH + 4;
+        if (tx + sz.cx + 8 > w) tx = w - sz.cx - 8;
+        if (ty + boxH + 2 > h) ty = rs.hoverY - boxH - 8;
+        if (tx < 4) tx = 4;
+        if (ty < 4) ty = 4;
+        RECT box{tx - 4, ty - 2, tx + sz.cx + 4, ty + lineH + 2};
+        HBRUSH br = CreateSolidBrush(RGB(16, 16, 16));
+        FillRect(dc, &box, br);
+        DeleteObject(br);
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(48, 48, 48));
+        HGDIOBJ oldPen = SelectObject(dc, pen);
+        HGDIOBJ oldBr = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Rectangle(dc, box.left, box.top, box.right, box.bottom);
+        SelectObject(dc, oldBr);
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(200, 200, 200));
+        TextOutW(dc, tx, ty, rs.hoverTip, (int)wcslen(rs.hoverTip));
+    }
     if (rs.snapGuide) {
         HPEN guide = CreatePen(PS_SOLID, 1, RGB(255, 196, 72));
         HGDIOBJ oldGuide = SelectObject(dc, guide);

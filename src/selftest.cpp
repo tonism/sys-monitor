@@ -98,12 +98,28 @@ void TestFormatting(Checks& check) {
     check("RAM type before bandwidth", !wcscmp(c[kRam].specs[0], L"DDR5-5800") &&
           !wcscmp(c[kRam].specs[1], L"93 GB/s"));
     check("disk free space", !wcscmp(c[kDisk].specs[2], L"1234 GB free"));
-    check("header and missing low", !wcscmp(text.headerNames, L"Test CPU · Test GPU") &&
+    check("component names and missing low", !wcscmp(text.chips[kCpu].name, L"Test CPU") &&
+          !wcscmp(text.chips[kGpu].name, L"Test GPU") &&
           !wcscmp(text.headerFps, L"41 FPS") && !wcscmp(text.headerLow, L"N/A 1%"));
     s.fpsLowOk = true; s.fpsLow = 28;
     s.gpuMemMb = OptVal(9.99f * 1024);
     FormatSnapshot(s, text);
     check("rounding and FPS low", !wcscmp(c[kVram].value, L"10") && !wcscmp(text.headerLow, L"28 FPS 1%"));
+    RenderState widthRs{};
+    RenderInit(&widthRs, 96);
+    HDC widthScreen = GetDC(nullptr);
+    HDC widthDc = CreateCompatibleDC(widthScreen);
+    s.gpuLoad = OptVal(5);
+    s.gpuMemMb = OptVal(1.9f * 1024);
+    FormatSnapshot(s, text);
+    int narrow = MinClientWidth(widthDc, widthRs, text);
+    s.gpuLoad = OptVal(100);
+    s.gpuMemMb = OptVal(20 * 1024);
+    FormatSnapshot(s, text);
+    check("figure width stays put when values grow", MinClientWidth(widthDc, widthRs, text) == narrow);
+    RenderShutdown(&widthRs);
+    DeleteDC(widthDc);
+    ReleaseDC(nullptr, widthScreen);
     FormatSnapshot({}, text);
     check("no stale FPS or unit", !*text.headerFps && !*c[kGpu].unit);
 }
@@ -148,16 +164,17 @@ void TestDrawing(Checks& check) {
     RenderInit(&rs, 96);
     HDC screen = GetDC(nullptr);
     HDC dc = CreateCompatibleDC(screen);
-    RECT rect{0, 0, 720, FixedClientHeight(96)};
+    RECT rect{0, 0, 720, FixedClientHeight(96, false)};
     HBITMAP image = CreateCompatibleBitmap(screen, rect.right, rect.bottom);
     HGDIOBJ old = SelectObject(dc, image);
     History hist{};
     LayoutText text{};
     FormatSnapshot({}, text);
     int minimum = MinClientWidth(dc, rs, text);
-    check("minimum width and fixed height", minimum > 400 && minimum <= rect.right && rect.bottom == 272);
+    check("minimum width and fixed height", minimum > 300 && minimum <= rect.right &&
+          rect.bottom == 236 && FixedClientHeight(96, true) == 264);
     RenderPaint(rs, dc, rect, text, hist);
-    check("empty track spans graph", GetPixel(dc, 16, 96) == kTrack && GetPixel(dc, 223, 137) == kTrack);
+    check("empty track spans graph", GetPixel(dc, 8, 68) == kTrack && GetPixel(dc, 236, 113) == kTrack);
     text.chips[kGpu].level = 50;
     hist.push(text);
     text.chips[kGpu].level = kMissing;
@@ -166,14 +183,14 @@ void TestDrawing(Checks& check) {
     hist.push(text);
     RenderPaint(rs, dc, rect, text, hist);
     check("one pixel per sample, no line across missing data",
-          GetPixel(dc, 221, 117) == kEdge && GetPixel(dc, 222, 117) == kTrack &&
-          GetPixel(dc, 223, 96) == kEdge && GetPixel(dc, 224, 96) == kBg);
-    check("graph fill stays grey through the newest sample", GetPixel(dc, 221, 130) == kBar &&
-          GetPixel(dc, 223, 130) == kBar);
+          GetPixel(dc, 234, 91) == kEdge && GetPixel(dc, 235, 91) == kTrack &&
+          GetPixel(dc, 236, 68) == kEdge && GetPixel(dc, 237, 68) == kBg);
+    check("graph fill stays grey through the newest sample", GetPixel(dc, 234, 100) == kBar &&
+          GetPixel(dc, 236, 100) == kBar);
     check("pure heat colours", HeatColor(67, true) == RGB(255, 255, 0) &&
           HeatColor(83, true) == RGB(255, 165, 0) && HeatColor(100, true) == RGB(255, 0, 0));
     RenderSetDpi(&rs, 144);
-    check("DPI reflow preserves history", FixedClientHeight(144) == 408 &&
+    check("DPI reflow preserves history", FixedClientHeight(144, false) == 354 &&
           MinClientWidth(dc, rs, text) > minimum && hist.count == 3);
     RenderShutdown(&rs);
     SelectObject(dc, old);
@@ -185,24 +202,42 @@ void TestDrawing(Checks& check) {
     check("clamp to a real monitor", MonitorFromRect(&off, MONITOR_DEFAULTTONULL) != nullptr);
 
     const HudButton expected[] = {BTN_PIN, BTN_SNAP, BTN_HIDE, BTN_CLOSE};
-    RECT buttons = ButtonClusterRect(720, 272, 96);
+    const int idleH = FixedClientHeight(96, false);
+    RECT buttons = ButtonClusterRect(720, idleH, 96);
     int step = 22;
     int y = buttons.top + step / 2;
     bool hits = true;
     for (int i = 0; i < 4; ++i) {
         int x = buttons.left + i * step;
-        hits = hits && HitButton(720, 272, 96, x, y) == expected[i] &&
-               HitButton(720, 272, 96, x + step - 1, y) == expected[i];
+        hits = hits && HitButton(720, idleH, 96, x, y) == expected[i] &&
+               HitButton(720, idleH, 96, x + step - 1, y) == expected[i];
     }
-    check("pin, snap, hide and close hit zones", hits && HitButton(720, 272, 96, buttons.right, y) == BTN_NONE);
+    check("pin, snap, hide and close hit zones", hits && HitButton(720, idleH, 96, buttons.right, y) == BTN_NONE);
+
+    RenderState nameRs{};
+    RenderInit(&nameRs, 96);
+    HDC nameScreen = GetDC(nullptr);
+    HDC nameDc = CreateCompatibleDC(nameScreen);
+    LayoutText nameText{};
+    wcscpy_s(nameText.chips[kGpu].name, L"NVIDIA RTX 4000 SFF Ada Generation");
+    wcscpy_s(nameText.chips[kNet].name, L"Ethernet");
+    RECT nameClient{0, 0, 480, idleH};
+    const wchar_t* clipped = ClippedNameAt(nameDc, nameRs, nameClient, nameText, 80, 10);
+    const wchar_t* fits = ClippedNameAt(nameDc, nameRs, nameClient, nameText, 360, 124);
+    const wchar_t* heading = ClippedNameAt(nameDc, nameRs, nameClient, nameText, 12, 10);
+    check("clipped name hover returns the full name", clipped && !wcscmp(clipped, nameText.chips[kGpu].name));
+    check("complete name and heading have no tooltip", !fits && !heading);
+    RenderShutdown(&nameRs);
+    DeleteDC(nameDc);
+    ReleaseDC(nullptr, nameScreen);
 
     RenderState buttonsRs{};
     RenderInit(&buttonsRs, 96);
     HDC buttonScreen = GetDC(nullptr);
     HDC buttonDc = CreateCompatibleDC(buttonScreen);
-    HBITMAP buttonImage = CreateCompatibleBitmap(buttonScreen, 720, 272);
+    HBITMAP buttonImage = CreateCompatibleBitmap(buttonScreen, 720, idleH);
     HGDIOBJ oldButton = SelectObject(buttonDc, buttonImage);
-    RECT buttonClient{0, 0, 720, 272};
+    RECT buttonClient{0, 0, 720, idleH};
     LayoutText buttonText{};
     FormatSnapshot({}, buttonText);
     History buttonHist{};

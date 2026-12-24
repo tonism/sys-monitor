@@ -47,7 +47,7 @@ static void ConfigResolveIniPath(Config* c) {
 
 void ConfigDefaultRect(RECT* out, UINT dpi) {
     int w = DpiScale(600, dpi);
-    int h = FixedClientHeight(dpi);
+    int h = FixedClientHeight(dpi, false);
     RECT work;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     int margin = DpiScale(12, dpi);

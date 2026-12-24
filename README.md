@@ -8,7 +8,7 @@ Run `sys-monitor.exe` as a normal user. The executable needs no separate C++ run
 
 ## What it shows
 
-The top row shows GPU, CPU and DISK. The bottom row shows VRAM, RAM and NET. Each sample advances the graph by one pixel, newest on the right. A wider window shows more of the last 600 samples. The dark background is visible from launch; gaps mean there was no reading.
+The top row shows GPU, CPU and DISK. The bottom row shows VRAM, RAM and NET. Each heading is white and followed by the component name in dark gray, clipped to the section width. The DISK name also stops before the window buttons. Each sample advances the graph by one pixel, newest on the right. A wider window shows more of the last 600 samples. The dark background is visible from launch; gaps mean there was no reading.
 
 The number stays white below 50%, then fades through pure yellow `#FFFF00`, orange `#FFA500` and red `#FF0000` at 100%. Memory heat reflects the percentage used, not the number of gigabytes. The history fill stays grey, and a light line traces its top. Temperature labels are white.
 
@@ -26,7 +26,7 @@ The tray bars show GPU, VRAM, CPU and RAM from left to right. Hover for numbers.
 ## Data sources and limits
 
 - **CPU and GPU:** enable the relevant hardware monitoring channels in MSI Afterburner. The reader uses the standard English channel names and selects the first NVIDIA GPU in Afterburner. It matches the adapter by model name in DXGI and NVIDIA's optional NVML driver library. Identical GPU models cannot be distinguished by name.
-- **Frame rate:** when RTSS reports a recent 3D application, FPS and the 1% low replace the CPU and GPU names. The low uses the RTSS benchmark value while a recording is active, and otherwise the recent frame times RTSS already keeps. It stays `N/A` until that history has at least 100 frames.
+- **Frame rate:** when RTSS reports a recent 3D application, FPS and the 1% low appear above the sections and the window grows for that row. The low uses the RTSS benchmark value while a recording is active, and otherwise the recent frame times RTSS already keeps. It stays `N/A` until that history has at least 100 frames.
 - **Memory:** Windows supplies usable RAM and a fallback usage reading. Memory sizes labelled GB use 1,024³ bytes. Bandwidth is an estimated peak, not measured traffic. VRAM uses the maximum memory clock and bus width; RAM uses firmware-reported speed, data width and bank labels as a channel estimate.
 - **Disk:** the physical disk containing Windows. Free space covers fixed drive letters located entirely on that disk. Temperature requires a readable NVMe health log.
 - **Network:** the first active non-tunnel, non-loopback adapter with a gateway, falling back to the first eligible active adapter. Throughput adds received and sent bytes in decimal MB/s. Utilisation compares that sum with the faster link direction, capped at 100%.
@@ -36,6 +36,7 @@ Disk and network rates need two samples. Without Afterburner or RTSS the indepen
 ## Use
 
 - Drag the background to move the window.
+- Hover a shortened component name to see the full name.
 - Drag the left or right edge to change the width, and with it the history length. The height stays fixed.
 - The buttons in the top-right corner pin the window on top, snap it while moving or resizing, hide it to the tray, or quit.
 - Left-click the tray icon to show or hide the window.
