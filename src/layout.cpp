@@ -97,8 +97,8 @@ void FormatSnapshot(const Snapshot& s, LayoutText& out) {
     if (s.fpsOk) {
         Quantity(out.headerFps, OptVal(s.fps), L" FPS");
         wchar_t low[16];
-        Quantity(low, {s.fpsLowOk, s.fpsLow}, L"");
-        swprintf_s(out.headerLow, L"1%% %s", low);
+        Quantity(low, {s.fpsLowOk, s.fpsLow}, s.fpsLowOk ? L" FPS" : L"");
+        swprintf_s(out.headerLow, L"%s 1%%", low);
     }
 
     wchar_t ramPct[16], vramPct[16];

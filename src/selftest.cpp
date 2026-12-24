@@ -47,10 +47,16 @@ void TestSources(Checks& check) {
     auto put = [&](size_t offset, DWORD value) { memcpy(mapping + offset, &value, sizeof(value)); };
     put(0, 0x52545353); put(4, 0x20015); put(8, entrySize); put(12, 68); put(16, 1);
     put(68, 42); put(68 + 264, 1); put(68 + 268, 1000); put(68 + 272, 2000);
-    put(68 + 276, 59); put(68 + 5024, 605); put(68 + 9176, 425);
+    put(68 + 276, 59); put(68 + 300, 4); put(68 + 5024, 605); put(68 + 9176, 425);
     s = {};
     check("RTSS foreground FPS and aligned 1% low", DecodeRtss(mapping, sizeof(mapping), 42, 2100, s) &&
           s.fpsOk && s.fps == 60.5f && s.fpsLowOk && s.fpsLow == 42.5f);
+    put(68 + 300, 0); put(68 + 9176, 0);
+    for (DWORD i = 0; i < 1000; ++i) put(68 + 924 + i * 4, 10000);
+    for (DWORD i = 1000; i < 1024; ++i) put(68 + 924 + i * 4, 50000);
+    s = {};
+    check("RTSS 1% low from recent frame times", DecodeRtss(mapping, sizeof(mapping), 42, 2100, s) &&
+          s.fpsOk && s.fpsLowOk && s.fpsLow == 20.0f);
     s = {};
     check("stale RTSS entry", DecodeRtss(mapping, sizeof(mapping), 42, 4001, s) && !s.fpsOk);
     put(8, 284);
@@ -92,11 +98,11 @@ void TestFormatting(Checks& check) {
           !wcscmp(c[kRam].specs[1], L"93 GB/s"));
     check("disk free space", !wcscmp(c[kDisk].specs[2], L"1234 GB free"));
     check("header and missing low", !wcscmp(text.headerNames, L"Test CPU · Test GPU") &&
-          !wcscmp(text.headerFps, L"41 FPS") && !wcscmp(text.headerLow, L"1% N/A"));
+          !wcscmp(text.headerFps, L"41 FPS") && !wcscmp(text.headerLow, L"N/A 1%"));
     s.fpsLowOk = true; s.fpsLow = 28;
     s.gpuMemMb = OptVal(9.99f * 1024);
     FormatSnapshot(s, text);
-    check("rounding and FPS low", !wcscmp(c[kVram].value, L"10") && !wcscmp(text.headerLow, L"1% 28"));
+    check("rounding and FPS low", !wcscmp(c[kVram].value, L"10") && !wcscmp(text.headerLow, L"28 FPS 1%"));
     FormatSnapshot({}, text);
     check("no stale FPS or unit", !*text.headerFps && !*c[kGpu].unit);
 }

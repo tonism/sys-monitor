@@ -26,7 +26,7 @@ The tray bars show GPU, VRAM, CPU and RAM from left to right. Hover for numbers.
 ## Data sources and limits
 
 - **CPU and GPU:** enable the relevant hardware monitoring channels in MSI Afterburner. The reader uses the standard English channel names and selects the first NVIDIA GPU in Afterburner. It matches the adapter by model name in DXGI and NVIDIA's optional NVML driver library. Identical GPU models cannot be distinguished by name.
-- **Frame rate:** when RTSS reports a recent 3D application, FPS and the 1% low replace the CPU and GPU names. The low is `N/A` when RTSS does not provide it.
+- **Frame rate:** when RTSS reports a recent 3D application, FPS and the 1% low replace the CPU and GPU names. The low uses the RTSS benchmark value while a recording is active, and otherwise the recent frame times RTSS already keeps. It stays `N/A` until that history has at least 100 frames.
 - **Memory:** Windows supplies usable RAM and a fallback usage reading. Memory sizes labelled GB use 1,024³ bytes. Bandwidth is an estimated peak, not measured traffic. VRAM uses the maximum memory clock and bus width; RAM uses firmware-reported speed, data width and bank labels as a channel estimate.
 - **Disk:** the physical disk containing Windows. Free space covers fixed drive letters located entirely on that disk. Temperature requires a readable NVMe health log.
 - **Network:** the first active non-tunnel, non-loopback adapter with a gateway, falling back to the first eligible active adapter. Throughput adds received and sent bytes in decimal MB/s. Utilisation compares that sum with the faster link direction, capped at 100%.

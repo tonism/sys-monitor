@@ -150,6 +150,44 @@ static bool RtssEntryValid(const BYTE* e, DWORD now) {
     return api >= 1 && api <= 0x0A;
 }
 
+// RTSS fills dwStatFramerate1Dot0PercentLow only while a benchmark is recording.
+// During normal play the recent frame times are still in the v2.5 ring buffer.
+static bool RtssLowFromFrametimes(const BYTE* e, DWORD entrySize, float* low) {
+    if (entrySize < 5028) return false;
+    DWORD frames[1024];
+    memcpy(frames, e + 924, sizeof(frames));
+    DWORD n = 0;
+    unsigned long long total = 0;
+    for (DWORD i = 0; i < 1024; ++i) {
+        if (!frames[i]) continue;
+        frames[n++] = frames[i];
+        total += frames[i];
+    }
+    // One percent of a shorter window is just the slowest frame.
+    if (n < 100 || total < 100) return false;
+    for (DWORD i = 1; i < n; ++i) {
+        DWORD value = frames[i];
+        DWORD j = i;
+        while (j && frames[j - 1] < value) {
+            frames[j] = frames[j - 1];
+            --j;
+        }
+        frames[j] = value;
+    }
+    // RTSS integral percentile: the frame that pushes the slowest frames past 1% of total time.
+    unsigned long long budget = total / 100;
+    unsigned long long seen = 0;
+    DWORD boundary = 0;
+    for (DWORD i = 0; i < n && !boundary; ++i) {
+        if (seen + frames[i] > budget) boundary = frames[i];
+        seen += frames[i];
+    }
+    if (!boundary) return false;
+    float v = 1000000.0f / float(boundary);
+    if (v > 0 && v < 1000) { *low = v; return true; }
+    return false;
+}
+
 static bool RtssFpsFromEntry(const BYTE* e, DWORD entrySize, DWORD version, float* fps) {
     DWORD time0 = ReadDw(e, 268);
     DWORD time1 = ReadDw(e, 272);
@@ -198,13 +236,16 @@ bool DecodeRtss(const BYTE* view, size_t length, DWORD foreground, DWORD now, Sn
     s.fpsOk = true;
     strncpy_s(s.rtssApp, reinterpret_cast<const char*>(chosen + 4), _TRUNCATE);
     // The LARGE_INTEGER fields preceding the 1% low are 8-byte aligned.
-    if (version >= 0x2000D && stride >= 9180) {
+    // dwStatCount is non-zero only while RTSS is recording benchmark statistics.
+    if (version >= 0x2000D && stride >= 9180 && ReadDw(chosen, 300)) {
         float low = ReadDw(chosen, 9176) / 10.0f;
         if (low > 0 && low < 1000) {
             s.fpsLowOk = true;
             s.fpsLow = low;
         }
     }
+    if (!s.fpsLowOk && version >= 0x20005)
+        s.fpsLowOk = RtssLowFromFrametimes(chosen, stride, &s.fpsLow);
     return true;
 }
 
