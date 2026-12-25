@@ -188,18 +188,20 @@ static int Measure(HDC dc, HFONT font, const wchar_t* text) {
     return size.cx;
 }
 
-// Right edge of this section's largest value. A wider in-between string, such as
-// "9.9" next to a 20 GB total, grows left instead of moving the unit.
+// Right edge of this section's largest value. Values below 10 GB keep one decimal,
+// and "9.9" is wider than a two-digit total such as "20".
 static int ValueSlot(HDC dc, const RenderState& rs, const Chip& chip, Metric metric) {
     if (metric == kRam || metric == kVram) {
         int totalGb = 0;
+        int width = Measure(dc, rs.fontBig, L"9.9");
         if (swscanf_s(chip.unit, L"/ %d GB", &totalGb) == 1 && totalGb > 0) {
             wchar_t widest[16];
             if (totalGb < 10) swprintf_s(widest, L"%d.0", totalGb);
             else swprintf_s(widest, L"%d", totalGb);
-            return Measure(dc, rs.fontBig, widest);
+            int total = Measure(dc, rs.fontBig, widest);
+            if (total > width) width = total;
         }
-        return Measure(dc, rs.fontBig, L"9.9");
+        return width;
     }
     return Measure(dc, rs.fontBig, L"100");
 }
