@@ -34,6 +34,9 @@
 #ifndef DWMWA_BORDER_COLOR
 #define DWMWA_BORDER_COLOR 34
 #endif
+#ifndef DWMWCP_DONOTROUND
+#define DWMWCP_DONOTROUND 1
+#endif
 #ifndef DWMWCP_ROUND
 #define DWMWCP_ROUND 2
 #endif

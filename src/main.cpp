@@ -503,7 +503,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     BOOL dark = TRUE;
     DwmSetWindowAttribute(g.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-    int corner = DWMWCP_ROUND;
+    // Rounded corners make Windows fade the window underneath when this HUD is in front.
+    int corner = DWMWCP_DONOTROUND;
     DwmSetWindowAttribute(g.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
     COLORREF border = kBorder;
     DwmSetWindowAttribute(g.hwnd, DWMWA_BORDER_COLOR, &border, sizeof(border));
