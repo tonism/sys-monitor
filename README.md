@@ -38,7 +38,7 @@ Disk and network rates need two samples. Without Afterburner or RTSS the indepen
 - Drag the background to move the window.
 - Hover a shortened component name to see the full name.
 - Drag the left or right edge to change the width, and with it the history length. The height stays fixed.
-- The buttons in the top-right corner pin the window on top, snap it while moving or resizing, hide it to the tray, or quit.
+- The buttons in the top-right corner pin the window on top, snap it while moving or resizing, hide it to the tray, or quit. The app stays in the notification area.
 - Left-click the tray icon to show or hide the window.
 - Right-click the tray icon for Show/Hide, Always on top, Start with Windows, Reset position, and Quit.
 

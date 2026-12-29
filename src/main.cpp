@@ -30,8 +30,8 @@ static App g;
 
 static void ApplyLayered(HWND hwnd) {
     LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-    ex |= WS_EX_LAYERED;
-    ex &= ~WS_EX_TOOLWINDOW;
+    ex |= WS_EX_LAYERED | WS_EX_TOOLWINDOW;
+    ex &= ~WS_EX_APPWINDOW;
     ex &= ~WS_EX_TRANSPARENT;
     if (g.cfg.topmost) ex |= WS_EX_TOPMOST;
     else ex &= ~WS_EX_TOPMOST;
@@ -89,7 +89,8 @@ static int ClientHeight() {
 static void UpdateMinimumWidth() {
     HDC hdc = GetDC(g.hwnd);
     if (!hdc) return;
-    g.minW = MinClientWidth(hdc, g.render, g.text);
+    int minimum = MinClientWidth(hdc, g.render, g.text);
+    if (minimum > g.minW) g.minW = minimum;
     ReleaseDC(g.hwnd, hdc);
     RECT r;
     if (!GetWindowRect(g.hwnd, &r)) return;
@@ -473,7 +474,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     DWORD style = WS_OVERLAPPEDWINDOW;
-    DWORD ex = WS_EX_LAYERED | (g.cfg.topmost ? WS_EX_TOPMOST : 0);
+    DWORD ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | (g.cfg.topmost ? WS_EX_TOPMOST : 0);
     g.hwnd = CreateWindowExW(ex, kWndClass, L"sys-monitor", style,
                              r.left, r.top, r.right - r.left, r.bottom - r.top,
                              NULL, NULL, inst, NULL);

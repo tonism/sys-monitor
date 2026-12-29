@@ -174,7 +174,74 @@ void TestDrawing(Checks& check) {
     check("minimum width and fixed height", minimum > 300 && minimum <= rect.right &&
           rect.bottom == 236 && FixedClientHeight(96, true) == 264);
     RenderPaint(rs, dc, rect, text, hist);
-    check("empty track spans graph", GetPixel(dc, 8, 68) == kTrack && GetPixel(dc, 236, 113) == kTrack);
+    int gpuRight = 8;
+    while (gpuRight < rect.right && GetPixel(dc, gpuRight, 100) == kTrack) ++gpuRight;
+    check("empty track spans graph", GetPixel(dc, 8, 68) == kTrack && GetPixel(dc, gpuRight - 1, 113) == kTrack);
+    bool naInside = true;
+    const int pad = 8;
+    const int chipH = 114;
+    for (int n = 0; n < kMetricCount && naInside; ++n) {
+        int graphY = (n / 3) * chipH + chipH - 14;
+        int left = 0;
+        while (left < rect.right && GetPixel(dc, left, graphY) != kTrack) ++left;
+        for (int col = 0; col < n % 3; ++col) {
+            while (left < rect.right && GetPixel(dc, left, graphY) == kTrack) ++left;
+            while (left < rect.right && GetPixel(dc, left, graphY) != kTrack) ++left;
+        }
+        int top = (n / 3) * chipH;
+        bool ink = false;
+        for (int y = top + 22; y < top + 18 + 46; ++y) {
+            for (int x = left - pad; x < left; ++x) {
+                COLORREF px = GetPixel(dc, x, y);
+                if (px != kBg && px != kBorder) naInside = false;
+            }
+            for (int x = left; x < left + 80; ++x) {
+                COLORREF px = GetPixel(dc, x, y);
+                if (px != kBg && px != kTrack) ink = true;
+            }
+        }
+        if (!ink) naInside = false;
+    }
+    check("N/A stays inside every section", naInside);
+    Snapshot missing{};
+    missing.vramTotalOk = true; missing.vramTotalBytes = 20ull << 30;
+    missing.ramTotalOk = true; missing.ramTotalBytes = 32ull << 30;
+    FormatSnapshot(missing, text);
+    RECT tight{0, 0, MinClientWidth(dc, rs, text), rect.bottom};
+    RenderPaint(rs, dc, tight, text, hist);
+    bool tightInside = true;
+    for (int n = 0; n < kMetricCount && tightInside; ++n) {
+        int graphY = (n / 3) * chipH + chipH - 14;
+        int left = 0;
+        while (left < tight.right && GetPixel(dc, left, graphY) != kTrack) ++left;
+        for (int col = 0; col < n % 3; ++col) {
+            while (left < tight.right && GetPixel(dc, left, graphY) == kTrack) ++left;
+            while (left < tight.right && GetPixel(dc, left, graphY) != kTrack) ++left;
+        }
+        int right = left;
+        while (right < tight.right && GetPixel(dc, right, graphY) == kTrack) ++right;
+        int top = (n / 3) * chipH;
+        bool ink = false;
+        for (int y = top + 22; y < top + 18 + 46; ++y) {
+            for (int x = left - pad; x < left; ++x) {
+                COLORREF px = GetPixel(dc, x, y);
+                if (px != kBg && px != kBorder) tightInside = false;
+            }
+            for (int x = left; x < left + 80 && x < right; ++x) {
+                COLORREF px = GetPixel(dc, x, y);
+                if (px != kBg && px != kTrack) ink = true;
+            }
+            if (right < tight.right) {
+                for (int x = right; x < right + pad && x < tight.right; ++x) {
+                    COLORREF px = GetPixel(dc, x, y);
+                    if (px != kBg && px != kBorder) tightInside = false;
+                }
+            }
+        }
+        if (!ink) tightInside = false;
+    }
+    check("N/A fits every section at minimum width", tightInside);
+    FormatSnapshot({}, text);
     text.chips[kGpu].level = 50;
     hist.push(text);
     text.chips[kGpu].level = kMissing;
@@ -182,16 +249,51 @@ void TestDrawing(Checks& check) {
     text.chips[kGpu].level = 100;
     hist.push(text);
     RenderPaint(rs, dc, rect, text, hist);
+    gpuRight = 8;
+    while (gpuRight < rect.right && GetPixel(dc, gpuRight, 100) != kBg) ++gpuRight;
     check("one pixel per sample, no line across missing data",
-          GetPixel(dc, 234, 91) == kEdge && GetPixel(dc, 235, 91) == kTrack &&
-          GetPixel(dc, 236, 68) == kEdge && GetPixel(dc, 237, 68) == kBg);
-    check("graph fill stays grey through the newest sample", GetPixel(dc, 234, 100) == kBar &&
-          GetPixel(dc, 236, 100) == kBar);
+          GetPixel(dc, gpuRight - 3, 91) == kEdge && GetPixel(dc, gpuRight - 2, 91) == kTrack &&
+          GetPixel(dc, gpuRight - 1, 68) == kEdge && GetPixel(dc, gpuRight, 68) == kBg);
+    check("graph fill stays grey through the newest sample", GetPixel(dc, gpuRight - 3, 100) == kBar &&
+          GetPixel(dc, gpuRight - 1, 100) == kBar);
     check("pure heat colours", HeatColor(67, true) == RGB(255, 255, 0) &&
           HeatColor(83, true) == RGB(255, 165, 0) && HeatColor(100, true) == RGB(255, 0, 0));
     RenderSetDpi(&rs, 144);
     check("DPI reflow preserves history", FixedClientHeight(144, false) == 354 &&
           MinClientWidth(dc, rs, text) > minimum && hist.count == 3);
+    FormatSnapshot(missing, text);
+    RECT hi{0, 0, MinClientWidth(dc, rs, text), FixedClientHeight(144, false)};
+    HBITMAP hiImage = CreateCompatibleBitmap(screen, hi.right, hi.bottom);
+    SelectObject(dc, hiImage);
+    RenderPaint(rs, dc, hi, text, hist);
+    bool hiInside = hi.right > 0;
+    const int hiPad = 12;
+    const int hiChip = 171;
+    for (int n = 0; n < kMetricCount && hiInside; ++n) {
+        int graphY = (n / 3) * hiChip + hiChip - 20;
+        int left = 0;
+        while (left < hi.right && (GetPixel(dc, left, graphY) == kBg || GetPixel(dc, left, graphY) == kBorder)) ++left;
+        for (int col = 0; col < n % 3; ++col) {
+            while (left < hi.right && GetPixel(dc, left, graphY) != kBg) ++left;
+            while (left < hi.right && GetPixel(dc, left, graphY) == kBg) ++left;
+        }
+        int top = (n / 3) * hiChip;
+        bool ink = false;
+        for (int y = top + 33; y < top + 27 + 69; ++y) {
+            for (int x = left - hiPad; x < left; ++x) {
+                COLORREF px = GetPixel(dc, x, y);
+                if (px != kBg && px != kBorder) hiInside = false;
+            }
+            for (int x = left; x < left + 120; ++x) {
+                COLORREF px = GetPixel(dc, x, y);
+                if (px != kBg && px != kTrack) ink = true;
+            }
+        }
+        if (!ink) hiInside = false;
+    }
+    check("N/A fits every section at 150% DPI", hiInside);
+    SelectObject(dc, image);
+    DeleteObject(hiImage);
     RenderShutdown(&rs);
     SelectObject(dc, old);
     DeleteObject(image);

@@ -43,7 +43,10 @@ void RenderShutdown(RenderState* rs) {
     rs->fontBig = rs->fontName = rs->fontSpec = rs->fontThin = rs->fontFps = rs->fontTip = nullptr;
 }
 
+static void ResetSpecReserve();
+
 void RenderSetDpi(RenderState* rs, UINT dpi) {
+    ResetSpecReserve();
     RenderShutdown(rs);
     rs->dpi = dpi;
     rs->fontBig = MakeFont(dpi, 40, FW_LIGHT);
@@ -206,29 +209,95 @@ static int ValueSlot(HDC dc, const RenderState& rs, const Chip& chip, Metric met
     return Measure(dc, rs.fontBig, L"100");
 }
 
+static bool MemoryMetric(Metric metric) {
+    return metric == kRam || metric == kVram;
+}
+
+// Headline width the section must keep free. A live percent reading is "100 %".
+// A missing percent reading is only "N/A". Memory keeps its unit beside both.
+static int HeadlineWidth(HDC dc, const RenderState& rs, const Chip& chip, Metric metric, bool missing) {
+    const int gap = DpiScale(kUnitGap, rs.dpi);
+    int width = missing ? Measure(dc, rs.fontBig, L"N/A") : ValueSlot(dc, rs, chip, metric);
+    if (missing && !MemoryMetric(metric)) return width;
+    if (MemoryMetric(metric)) {
+        if (*chip.unit) width += gap + Measure(dc, rs.fontName, chip.unit);
+    } else if (!missing) {
+        width += gap + Measure(dc, rs.fontName, L"%");
+    }
+    return width;
+}
+
+static int gSpecReserve[kMetricCount]{};
+static UINT gSpecDpi = 0;
+
+static void ResetSpecReserve() {
+    memset(gSpecReserve, 0, sizeof(gSpecReserve));
+    gSpecDpi = 0;
+}
+
+// Spec width plus one more digit, so a clock or rate still fits after it gains a place.
+static int SpecReserve(HDC dc, HFONT font, const wchar_t* text) {
+    int width = Measure(dc, font, text);
+    const wchar_t* digit = text;
+    while (*digit && (*digit < L'0' || *digit > L'9')) ++digit;
+    if (!*digit) return width;
+    wchar_t wider[40];
+    size_t prefix = static_cast<size_t>(digit - text);
+    if (prefix + wcslen(text) + 2 >= _countof(wider)) return width;
+    wmemcpy(wider, text, prefix);
+    wider[prefix] = L'0';
+    wcscpy_s(wider + prefix + 1, _countof(wider) - prefix - 1, digit);
+    int extra = Measure(dc, font, wider);
+    if (extra > width) width = extra;
+    if (digit[1] == L'.') {
+        wider[prefix] = L'1';
+        wider[prefix + 1] = L'0';
+        const wchar_t* suffix = digit + 2;
+        while (*suffix >= L'0' && *suffix <= L'9') ++suffix;
+        wcscpy_s(wider + prefix + 2, _countof(wider) - prefix - 2, suffix);
+        extra = Measure(dc, font, wider);
+        if (extra > width) width = extra;
+    }
+    return width;
+}
+
+static int SectionWidth(HDC dc, const RenderState& rs, const LayoutText& text, Metric metric) {
+    const Chip& chip = text.chips[metric];
+    if (gSpecDpi != rs.dpi) ResetSpecReserve();
+    gSpecDpi = rs.dpi;
+    int spec = 0;
+    for (const auto& line : chip.specs) {
+        int width = SpecReserve(dc, rs.fontSpec, line);
+        if (width > spec) spec = width;
+    }
+    if (metric == kDisk) {
+        // Reserve space for the entire disk to become free.
+        int width = Measure(dc, rs.fontSpec, chip.specs[1]) + Measure(dc, rs.fontSpec, L" free");
+        if (width > spec) spec = width;
+    }
+    if (spec > gSpecReserve[metric]) gSpecReserve[metric] = spec;
+    spec = gSpecReserve[metric];
+    int live = HeadlineWidth(dc, rs, chip, metric, false) + DpiScale(12, rs.dpi) + spec;
+    // N/A is wider than the memory slot, so it may sit closer to the specs.
+    int absent = HeadlineWidth(dc, rs, chip, metric, true) + DpiScale(kUnitGap, rs.dpi) + spec;
+    return live > absent ? live : absent;
+}
+
+static void ColumnWidths(HDC dc, const RenderState& rs, const LayoutText& text, int cols[3]) {
+    static constexpr Metric grid[] = {kGpu, kCpu, kDisk, kVram, kRam, kNet};
+    cols[0] = cols[1] = cols[2] = 0;
+    for (int n = 0; n < kMetricCount; ++n) {
+        int width = SectionWidth(dc, rs, text, grid[n]);
+        if (width > cols[n % 3]) cols[n % 3] = width;
+    }
+}
+
 int MinClientWidth(HDC dc, const RenderState& rs, const LayoutText& text) {
     const UINT dpi = rs.dpi;
-    const int gap = DpiScale(kUnitGap, dpi);
-    int widest = 0;
-    for (int i = 0; i < kMetricCount; ++i) {
-        const Chip& chip = text.chips[i];
-        int value = ValueSlot(dc, rs, chip, static_cast<Metric>(i));
-        if (*chip.unit) value += gap + Measure(dc, rs.fontName, chip.unit);
-        int spec = 0;
-        for (const auto& line : chip.specs) {
-            int width = Measure(dc, rs.fontSpec, line);
-            if (width > spec) spec = width;
-        }
-        if (i == kDisk) {
-            // Reserve space for the entire disk to become free.
-            int width = Measure(dc, rs.fontSpec, chip.specs[1]) + Measure(dc, rs.fontSpec, L" free");
-            if (width > spec) spec = width;
-        }
-        int inner = value + DpiScale(12, dpi) + spec;
-        if (inner > widest) widest = inner;
-    }
+    int cols[3];
+    ColumnWidths(dc, rs, text, cols);
     int margin = DpiScale(kHudMargin, dpi);
-    int grid = 4 * margin + 3 * widest;
+    int grid = 4 * margin + cols[0] + cols[1] + cols[2];
     int header = ButtonReserve(dpi) + margin;
     if (text.headerFps[0]) {
         int fps = margin + Measure(dc, rs.fontFps, text.headerFps)
@@ -292,14 +361,15 @@ static void DrawChip(HDC dc, const RenderState& rs, RECT r, const wchar_t* label
     const int height = DpiScale(kHeadlineH, dpi);
     const int slot = ValueSlot(dc, rs, chip, metric);
     const int textWidth = Measure(dc, rs.fontBig, chip.value);
+    const int drawSlot = textWidth > slot ? textWidth : slot;
     SelectObject(dc, rs.fontBig);
     SetTextColor(dc, heat);
-    const int valueRight = r.left + slot;
-    RECT valueRc{valueRight - (textWidth > slot ? textWidth : slot), y, valueRight, y + height};
+    const int valueRight = r.left + drawSlot;
+    RECT valueRc{valueRight - drawSlot, y, valueRight, y + height};
     DrawTextW(dc, chip.value, -1, &valueRc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     const int baseline = y + (height - rs.bigMetrics.tmHeight) / 2 + rs.bigMetrics.tmAscent;
     if (*chip.unit) {
-        int x = r.left + slot + DpiScale(kUnitGap, dpi);
+        int x = r.left + drawSlot + DpiScale(kUnitGap, dpi);
         DrawLine(dc, rs.fontName, chip.unit, x, baseline - rs.unitMetrics.tmAscent,
                  r.right, rs.unitMetrics.tmHeight, kLabel);
     }
@@ -330,33 +400,42 @@ struct ChipPlace {
     const wchar_t* label;
 };
 
-static void PlaceChips(int w, int h, UINT dpi, const LayoutText& text, ChipPlace out[kMetricCount]) {
+static void PlaceChips(HDC dc, const RenderState& rs, int w, int h, const LayoutText& text,
+                       ChipPlace out[kMetricCount]) {
     static constexpr Metric grid[] = {kGpu, kCpu, kDisk, kVram, kRam, kNet};
     static constexpr const wchar_t* labels[] = {L"GPU", L"VRAM", L"CPU", L"RAM", L"DISK", L"NET"};
+    const UINT dpi = rs.dpi;
     const int pad = DpiScale(kHudMargin, dpi);
     const bool fps = text.headerFps[0] != 0;
     const int header = fps ? DpiScale(kHudHeader, dpi) : 0;
     const int chipHeight = DpiScale(kChipH, dpi);
-    const int colW = (w - 4 * pad) / 3;
+    int colW[3];
+    ColumnWidths(dc, rs, text, colW);
+    int extra = w - 4 * pad - colW[0] - colW[1] - colW[2];
+    if (extra < 0) extra = 0;
+    for (int col = 0; col < 3; ++col) colW[col] += extra / 3;
+    colW[2] += extra % 3;
     RECT buttons = ButtonClusterRect(w, h, dpi);
     int clip = buttons.left - DpiScale(6, dpi);
+    int left = pad;
     for (int n = 0; n < kMetricCount; ++n) {
         int col = n % 3;
+        if (col == 0) left = pad;
         int y = header + (n / 3) * chipHeight;
-        int left = pad + col * (colW + pad);
-        int rightEdge = col == 2 ? w - pad : left + colW;
+        int rightEdge = col == 2 ? w - pad : left + colW[col];
         out[n].r = {left, y, rightEdge, y + chipHeight};
         out[n].metric = grid[n];
         out[n].label = labels[grid[n]];
         out[n].nameRight = rightEdge;
         if (!fps && grid[n] == kDisk && clip < rightEdge) out[n].nameRight = clip;
+        left = rightEdge + pad;
     }
 }
 
 const wchar_t* ClippedNameAt(HDC dc, const RenderState& rs, const RECT& client,
                              const LayoutText& text, int x, int y) {
     ChipPlace chips[kMetricCount];
-    PlaceChips(client.right, client.bottom, rs.dpi, text, chips);
+    PlaceChips(dc, rs, client.right, client.bottom, text, chips);
     const int labelYPad = DpiScale(4, rs.dpi);
     const int labelH = DpiScale(16, rs.dpi);
     for (const ChipPlace& chip : chips) {
@@ -381,7 +460,7 @@ static void DrawHud(HDC dc, const RECT& client, const RenderState& rs,
     RECT buttons = ButtonClusterRect(w, h, dpi);
     int right = buttons.left - DpiScale(6, dpi);
     ChipPlace chips[kMetricCount];
-    PlaceChips(w, h, dpi, text, chips);
+    PlaceChips(dc, rs, w, h, text, chips);
     auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
     SetDCBrushColor(dc, kBg);
     FillRect(dc, &client, brush);
